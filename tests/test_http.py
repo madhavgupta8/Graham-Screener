@@ -33,3 +33,13 @@ def test_fetch_bytes_error_is_redacted(monkeypatch):
     with pytest.raises(DataError) as e:
         fetch_bytes("https://x.com/f?api_key=SECRET")
     assert "SECRET" not in str(e.value)
+
+
+def test_non_json_body_is_redacted(monkeypatch):
+    class Bad(FakeResp):
+        def json(self):
+            raise ValueError("secret in body")
+    monkeypatch.setattr(http.requests, "get", lambda url, headers, timeout: Bad())
+    with pytest.raises(DataError) as e:
+        make_fetch()("https://x.com/q?apikey=SECRET", {})
+    assert "SECRET" not in str(e.value) and "secret in body" not in str(e.value)

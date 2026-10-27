@@ -49,8 +49,8 @@ class EdgarClient:
         units = gaap.get(tag, {}).get("units", {})
         return next(iter(units.values()), []) if units else []
 
-    def _annual(self, gaap: dict, tag: str) -> dict[int, float]:
-        """Annual duration facts from 10-K filings; the latest `filed` wins per fiscal year."""
+    def _annual_facts(self, gaap: dict, tag: str) -> dict[int, dict]:
+        """Annual duration facts from 10-K filings (D-1, D-7); the latest `filed` wins per fiscal year."""
         best: dict[int, dict] = {}
         for f in self._facts(gaap, tag):
             if (f.get("form", "").startswith("10-K") and f.get("fp") == "FY" and "start" in f
@@ -58,21 +58,62 @@ class EdgarClient:
                 fy = int(f["end"][:4])
                 if fy not in best or f["filed"] > best[fy]["filed"]:
                     best[fy] = f
-        return {fy: f["val"] for fy, f in best.items()}
+        return best
 
-    def _instant(self, gaap: dict, tag: str) -> float | None:
-        """Balance-sheet value at the max `end` across 10-K/10-Q; ties go to the latest `filed`."""
-        cands = [f for f in self._facts(gaap, tag) if f.get("form") in ("10-K", "10-Q")]
+    def _annual(self, gaap: dict, tag: str) -> dict[int, float]:
+        """Fiscal year -> value of the annual facts (D-1 EPS history, D-7 continuing-ops EPS)."""
+        return {fy: f["val"] for fy, f in self._annual_facts(gaap, tag).items()}
+
+    def _latest(self, gaap: dict, tag: str, floor: str, forms=("10-K", "10-Q")) -> dict | None:
+        """Latest balance-sheet fact: max `end` across 10-K/10-Q, ties to the latest `filed`.
+
+        Staleness ruling: a tag counts as present only if its latest `end` is at or after `floor`
+        (the latest fiscal-year `end`), so a tag last reported years ago never beats a current one.
+        """
+        cands = [f for f in self._facts(gaap, tag) if f.get("form") in forms]
         if not cands:
             return None
-        return max(cands, key=lambda f: (f["end"], f["filed"]))["val"]
+        best = max(cands, key=lambda f: (f["end"], f["filed"]))
+        return best if best["end"] >= floor else None
 
-    def _first_instant(self, gaap: dict, tags: list[str]) -> float | None:
+    def _instant(self, gaap: dict, tag: str, floor: str) -> float | None:
+        f = self._latest(gaap, tag, floor)
+        return None if f is None else f["val"]
+
+    def _first_instant(self, gaap: dict, tags: list[str], floor: str) -> float | None:
         for t in tags:
-            v = self._instant(gaap, t)
+            v = self._instant(gaap, t, floor)
             if v is not None:
                 return v
         return None
+
+    def _long_term_debt(self, gaap: dict, floor: str) -> float | None:
+        """LongTermDebtNoncurrent, else LongTermDebt - LongTermDebtCurrent taken at one common `end`."""
+        v = self._instant(gaap, "LongTermDebtNoncurrent", floor)
+        if v is not None:
+            return v
+        def by_end(tag):
+            out: dict[str, dict] = {}
+            for f in self._facts(gaap, tag):
+                if f.get("form") in ("10-K", "10-Q") and (f["end"] not in out or f["filed"] > out[f["end"]]["filed"]):
+                    out[f["end"]] = f
+            return out
+        total, current = by_end("LongTermDebt"), by_end("LongTermDebtCurrent")
+        common = [e for e in total if e in current and e >= floor]
+        if not common:
+            return None
+        end = max(common)
+        return total[end]["val"] - current[end]["val"]
+
+    def _shares(self, dei: dict) -> float | None:
+        """Sum all classes at the latest `end`, using only the latest-`filed` accession (no amendment double count)."""
+        facts = self._facts(dei, "EntityCommonStockSharesOutstanding")
+        if not facts:
+            return None
+        end = max(f["end"] for f in facts)
+        at_end = [f for f in facts if f["end"] == end]
+        latest = max(at_end, key=lambda f: (f["filed"], f.get("accn", "")))
+        return sum(f["val"] for f in at_end if f.get("accn") == latest.get("accn"))
 
     def _eps_ttm(self, gaap: dict, eps: dict[int, float], latest: int | None, notes: list[str]) -> float | None:
         if latest is None:
@@ -82,7 +123,7 @@ class EdgarClient:
         if not qs:
             notes.append("eps_ttm = FY EPS (no later 10-Q YTD)")
             return eps[latest]
-        cur = max(qs, key=lambda f: (f["end"], f["filed"]))
+        cur = max(qs, key=lambda f: (f["end"], _days(f), f["filed"]))  # YTD = longest span at the latest end
         prior_key = (f"{int(cur['start'][:4]) - 1}{cur['start'][4:]}", f"{int(cur['end'][:4]) - 1}{cur['end'][4:]}")
         priors = [f for f in facts if (f.get("start"), f.get("end")) == prior_key
                   and f.get("form", "").startswith("10-")]
@@ -99,9 +140,11 @@ class EdgarClient:
         gaap, dei = facts.get("us-gaap", {}), facts.get("dei", {})
         notes: list[str] = []
 
-        eps = self._annual(gaap, "EarningsPerShareDiluted")
+        eps_facts = self._annual_facts(gaap, "EarningsPerShareDiluted")
+        eps = {fy: f["val"] for fy, f in eps_facts.items()}
         cont = self._annual(gaap, "IncomeLossFromContinuingOperationsPerDilutedShare")
         latest = max(eps) if eps else None
+        floor = eps_facts[latest]["end"] if latest is not None else ""
         for year in sorted(eps):
             if year not in cont:
                 notes.append(f"EPS fallback used for {year} (D-7)")
@@ -113,31 +156,19 @@ class EdgarClient:
                 revenue = annual[latest]
                 break
 
-        ltd = self._instant(gaap, "LongTermDebtNoncurrent")
-        if ltd is None:
-            total, current = self._instant(gaap, "LongTermDebt"), self._instant(gaap, "LongTermDebtCurrent")
-            if total is not None and current is not None:
-                ltd = total - current
-
-        leases = [v for v in (self._instant(gaap, t) for t in LEASE_TAGS) if v is not None]
-
-        shares = None
-        share_facts = self._facts(dei, "EntityCommonStockSharesOutstanding")
-        if share_facts:
-            end = max(f["end"] for f in share_facts)
-            shares = sum(f["val"] for f in share_facts if f["end"] == end)
+        leases = [v for v in (self._instant(gaap, t, floor) for t in LEASE_TAGS) if v is not None]
 
         return dict(
             eps_diluted=eps, eps_cont_ops_diluted=cont, eps_ttm=self._eps_ttm(gaap, eps, latest, notes),
             revenue=revenue,
-            current_assets=self._instant(gaap, "AssetsCurrent"),
-            current_liabilities=self._instant(gaap, "LiabilitiesCurrent"),
-            long_term_debt=ltd,
-            current_portion_ltd=self._instant(gaap, "LongTermDebtCurrent"),
-            short_term_borrowings=self._first_instant(gaap, ["ShortTermBorrowings", "CommercialPaper"]),
+            current_assets=self._instant(gaap, "AssetsCurrent", floor),
+            current_liabilities=self._instant(gaap, "LiabilitiesCurrent", floor),
+            long_term_debt=self._long_term_debt(gaap, floor),
+            current_portion_ltd=self._instant(gaap, "LongTermDebtCurrent", floor),
+            short_term_borrowings=self._first_instant(gaap, ["ShortTermBorrowings", "CommercialPaper"], floor),
             lease_liabilities=sum(leases) if leases else None,
-            equity=self._instant(gaap, "StockholdersEquity"),
-            goodwill=self._instant(gaap, "Goodwill"),
-            intangibles=self._instant(gaap, "IntangibleAssetsNetExcludingGoodwill"),
-            shares_outstanding=shares, latest_fiscal_year=latest, notes=notes,
+            equity=self._instant(gaap, "StockholdersEquity", floor),
+            goodwill=self._instant(gaap, "Goodwill", floor),
+            intangibles=self._instant(gaap, "IntangibleAssetsNetExcludingGoodwill", floor),
+            shares_outstanding=self._shares(dei), latest_fiscal_year=latest, notes=notes,
         )

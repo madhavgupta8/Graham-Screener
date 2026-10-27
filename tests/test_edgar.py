@@ -66,7 +66,7 @@ def test_edgar_revenue_and_cont_ops_notes(edgar):
 
 def test_edgar_eps_ttm_from_quarter(edgar):
     f = edgar.company_fields(1234)
-    assert f["eps_ttm"] == pytest.approx(2.2 + 0.7 - 0.6)
+    assert f["eps_ttm"] == pytest.approx(2.2 + 1.5 - 1.1)  # Q2 YTD, not the 3-month 0.8 - 0.55
     assert any("TTM" in n for n in f["notes"])
 
 
@@ -77,3 +77,76 @@ def test_edgar_sends_user_agent_and_ticker_lookup(edgar, calls):
     assert calls[0][0] == "https://www.sec.gov/files/company_tickers.json"
     assert all(h == {"User-Agent": "Test Agent test@example.com"} for _, h in calls)
     assert len(calls) == 2  # tickers fetched once (cached), then submissions
+
+
+# --- inline-facts tests for fallback paths and the staleness guard ---------------
+def _fy(y, val):
+    return {"start": f"{y}-01-01", "end": f"{y}-12-31", "val": val, "fy": y, "fp": "FY", "form": "10-K", "filed": f"{y+1}-02-15"}
+
+
+def _inst(end, val, form="10-K", filed=None):
+    return {"end": end, "val": val, "form": form, "filed": filed or end}
+
+
+def _client(tmp_path, gaap, dei=None):
+    base = {"EarningsPerShareDiluted": {"units": {"USD/shares": [_fy(2024, 1.0), _fy(2025, 2.0)]}}}
+    base.update({k: {"units": {"USD": v}} for k, v in gaap.items()})
+    facts = {"facts": {"us-gaap": base, "dei": dei or {}}}
+    return EdgarClient(lambda url, h: facts, DiskCache(tmp_path), "UA", {"ttl_days": 1})
+
+
+def test_ltd_fallback_uses_common_end(tmp_path):
+    c = _client(tmp_path, {
+        "LongTermDebt": [_inst("2025-12-31", 10.0), _inst("2026-03-31", 12.0, "10-Q")],
+        "LongTermDebtCurrent": [_inst("2025-12-31", 3.0)]})
+    assert c.company_fields(1)["long_term_debt"] == 7.0  # both at 2025-12-31, not 12 - 3
+
+
+def test_ltd_fallback_skipped_without_common_end(tmp_path):
+    c = _client(tmp_path, {"LongTermDebt": [_inst("2026-03-31", 12.0, "10-Q")],
+                           "LongTermDebtCurrent": [_inst("2025-12-31", 3.0)]})
+    assert c.company_fields(1)["long_term_debt"] is None
+
+
+def test_stale_noncurrent_ltd_loses_to_current_total(tmp_path):
+    c = _client(tmp_path, {"LongTermDebtNoncurrent": [_inst("2019-12-31", 99.0)],
+                           "LongTermDebt": [_inst("2025-12-31", 10.0)],
+                           "LongTermDebtCurrent": [_inst("2025-12-31", 4.0)]})
+    assert c.company_fields(1)["long_term_debt"] == 6.0
+
+
+def test_stale_tags_ignored_generally(tmp_path):
+    c = _client(tmp_path, {"StockholdersEquity": [_inst("2019-12-31", 5.0)],
+                           "Goodwill": [_inst("2019-12-31", 5.0)],
+                           "AssetsCurrent": [_inst("2019-12-31", 5.0)]})
+    f = c.company_fields(1)
+    assert f["equity"] is None and f["goodwill"] is None and f["current_assets"] is None
+
+
+def test_lease_sum_with_staleness_guard(tmp_path):
+    c = _client(tmp_path, {"OperatingLeaseLiabilityNoncurrent": [_inst("2025-12-31", 5.0)],
+                           "OperatingLeaseLiabilityCurrent": [_inst("2025-12-31", 1.0)],
+                           "FinanceLeaseLiabilityNoncurrent": [_inst("2018-12-31", 100.0)]})
+    assert c.company_fields(1)["lease_liabilities"] == 6.0
+
+
+def test_commercial_paper_fallback(tmp_path):
+    c = _client(tmp_path, {"CommercialPaper": [_inst("2025-12-31", 2.0)]})
+    assert c.company_fields(1)["short_term_borrowings"] == 2.0
+
+
+def test_second_choice_revenue_tag(tmp_path):
+    c = _client(tmp_path, {"Revenues": [_fy(2020, 1.0)],
+                           "RevenueFromContractWithCustomerExcludingAssessedTax": [_fy(2025, 50.0)]})
+    assert c.company_fields(1)["revenue"] == 50.0
+
+
+def test_eps_ttm_without_prior_year_ytd_falls_back_to_fy(tmp_path):
+    c = _client(tmp_path, {})
+    facts = c._get("u")  # inline facts served by the fake fetch
+    facts["facts"]["us-gaap"]["EarningsPerShareDiluted"]["units"]["USD/shares"].append(
+        {"start": "2026-01-01", "end": "2026-03-31", "val": 0.7, "fy": 2026, "fp": "Q1",
+         "form": "10-Q", "filed": "2026-05-01"})
+    f = c.company_fields(1)
+    assert f["eps_ttm"] == 2.0
+    assert "eps_ttm = FY EPS (no prior-year YTD comparison)" in f["notes"]
