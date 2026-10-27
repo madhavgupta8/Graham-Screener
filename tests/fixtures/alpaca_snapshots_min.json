@@ -1,0 +1,5 @@
+{
+ "AAA": {"latestTrade": {"p": 101.5, "t": "2026-10-23T19:59:00Z"}, "dailyBar": {"c": 100.0}, "prevDailyBar": {"c": 99.0}},
+ "BBB": {"dailyBar": {"c": 50.25}, "prevDailyBar": {"c": 49.0}},
+ "CCC": {"prevDailyBar": {"c": 12.5}}
+}
