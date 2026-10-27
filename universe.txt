@@ -1,10 +1,49 @@
+# One ticker per line. Lines starting with # are ignored.
+# Each new ticker costs one Alpha Vantage call on first fill (25/day on a free key).
+# Grouped so most 2-digit SIC industry groups have >= 3 members for C5-2b.
+
+# Beverages / food (SIC 20)
 KO
-MSFT
-JNJ
-PG
-XOM
-DUK
-JPM
-CSX
-MMM
 PEP
+GIS
+
+# Chemicals, pharma, household (SIC 28)
+PG
+CL
+JNJ
+ABT
+KMB
+
+# Software / tech / machinery
+MSFT
+IBM
+ADP
+CAT
+EMR
+MMM
+
+# Oil
+XOM
+CVX
+
+# Retail / restaurants
+WMT
+HD
+MCD
+
+# Railroads (SIC 40) -- screened as industrials, p. 362 note printed
+CSX
+UNP
+NSC
+
+# Public utilities (SIC 49)
+DUK
+SO
+NEE
+ED
+
+# Financials (SIC 60) -- only C14-6, C14-7, C5-4a, C5-4b apply
+JPM
+BAC
+WFC
+USB
