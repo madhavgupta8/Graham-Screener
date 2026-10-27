@@ -57,7 +57,7 @@ def pb(c: CompanyData) -> float | None:
 
 
 def p_tbv(c: CompanyData) -> float | None:
-    """C14-7, p. 349: market cap / tangible book (equity - goodwill - intangibles); None if <= 0."""
+    """C8-1, pp. 199-200: market cap / tangible book (equity - goodwill - intangibles); None if <= 0."""
     mc = market_cap(c)
     if mc is None or c.equity is None:
         return None

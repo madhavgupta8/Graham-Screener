@@ -138,3 +138,12 @@ def test_load_market_override_aaa(cfg):
              dividend_yield=0.01, dividend_month="2026-06")
     m = load_market(lambda: d, FakeFred(), cfg, date(2026, 10, 26))
     assert m.aaa_yield == 0.05 and m.sources["aaa_yield"] == "manual override"
+
+
+def test_load_market_shiller_yield_none_labels_insufficient_history(cfg):
+    d = dict(cape=30.0, cape_month="2026-10", earnings_yield=None, earnings_month="2026-06",
+             dividend_yield=0.01, dividend_month="2026-06")
+    m = load_market(lambda: d, FakeFred(), cfg, date(2026, 10, 26))
+    assert m.sp500_earnings_yield is None
+    assert m.sources["sp500_earnings_yield"] == "Shiller ie_data.xls, insufficient history"
+    assert m.sources["sp500_dividend_yield"] == "Shiller ie_data.xls, 2026-06"

@@ -90,6 +90,15 @@ def load_companies(tickers: list[str], edgar, av, alpaca, cfg: dict) -> list[Com
     return companies
 
 
+def _shiller_src(d: dict, value_key: str, month_key: str, unavailable: str) -> str:
+    """Source label for a Shiller input; says so when the series has insufficient history."""
+    if not d:
+        return unavailable
+    if d.get(value_key) is None:
+        return "Shiller ie_data.xls, insufficient history"
+    return f"Shiller ie_data.xls, {d[month_key]}"
+
+
 def load_market(shiller_fn: Callable[[], dict], fred, cfg: dict, today: date) -> MarketInputs:
     """Shiller CAPE/yields plus FRED Aaa, then manual overrides; a failing source leaves None (M-1, M-2)."""
     d: dict = {}
@@ -106,8 +115,8 @@ def load_market(shiller_fn: Callable[[], dict], fred, cfg: dict, today: date) ->
     unavailable = notes.get("shiller", "Shiller unavailable")
     sources = {
         "cape": f"Shiller ie_data.xls, {d['cape_month']}" if d else unavailable,
-        "sp500_earnings_yield": f"Shiller ie_data.xls, {d['earnings_month']}" if d else unavailable,
-        "sp500_dividend_yield": f"Shiller ie_data.xls, {d['dividend_month']}" if d else unavailable,
+        "sp500_earnings_yield": _shiller_src(d, "earnings_yield", "earnings_month", unavailable),
+        "sp500_dividend_yield": _shiller_src(d, "dividend_yield", "dividend_month", unavailable),
         "aaa_yield": f"FRED AAA, {aaa_asof}" if aaa is not None and aaa_asof
         else notes.get("aaa_yield", "FRED AAA, unavailable"),
     }

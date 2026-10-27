@@ -88,3 +88,10 @@ def test_c5_2b_near_miss_band(cfg):
     r = crit_c5_prominent(peers[3], peers, cfg)          # rank 4 of 11 = 0.3636
     assert r.status is Status.NEAR_MISS and "p. 123" in r.note
     assert crit_c5_prominent(peers[4], peers, cfg).status is Status.FAIL   # 5/11 = 0.4545
+
+
+def test_c5_price_guard_zero_price(cfg):
+    c = make_company(price=0.0)
+    for fn in (crit_c5_large, crit_c5_pe_7yr, crit_c5_pe_ttm):
+        r = fn(c, I, cfg, 2026)
+        assert r.status is Status.INSUFFICIENT_DATA and r.note == "price missing or ≤ 0", fn.__name__

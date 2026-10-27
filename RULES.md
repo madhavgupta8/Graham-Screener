@@ -37,7 +37,7 @@ Every criterion returns `(status, value, threshold)`, where `status` is one of:
 |---|---|---|---|---|---|
 | C5-1 | Adequate, not excessive diversification | Graham: min **10**, max about **30** issues | [G] Ch. 5, p. 114 | Superseded at portfolio level by P-1 (target 25) | ✅ |
 | C5-2a | "Large" | **Market capitalization ≥ $10B** (Zweig's update, as written). Graham's original was $50M of assets or sales (1972 $). | [Z] p. 123 fn; [G] Ch. 5, p. 123 | `crit_c5_large()` · `ch5.min_market_cap: 10_000_000_000` | ✅ (Decision Q3) |
-| C5-2b | "Prominent" | Ranks in the **first quarter or first third** by size within its industry group | [G] Ch. 5, p. 123 | `crit_c5_prominent()` · `ch5.prominence_quantile: 0.333`. Peer group = same SIC industry group (2-digit) in the data universe. **Side note printed in output:** Graham calls this "arbitrary" and says not to insist on it (p. 123). (Decision Q4) | ✅ |
+| C5-2b | "Prominent" | Ranks in the **first quarter or first third** by size within its industry group | [G] Ch. 5, p. 123 | `crit_c5_prominent()` · `ch5.prominence_quantile: 0.3334` (slightly above ⅓ so an exact first-third rank passes float comparison). Peer group = same SIC industry group (2-digit) in the data universe. **Side note printed in output:** Graham calls this "arbitrary" and says not to insist on it (p. 123). (Decision Q4) | ✅ |
 | C5-2c | "Conservatively financed" | **Industrial:** common equity at book value ≥ **50%** of total capitalization, "including all bank debt." **Railroad or public utility:** ≥ **30%** | [G] Ch. 5, p. 122 | `crit_c5_conservative_financing()` = equity / (equity + total debt per D-6) · `ch5.min_equity_to_cap.industrial: 0.50`, `.utility: 0.30`. Railroads are screened as industrials (Decision Q12b). | ✅ |
 | C5-3 | Long record of continuous dividends | Graham: payments "beginning at least in 1950." Zweig: at least 10 years; 20 years "would not be overly restrictive" | [G] Ch. 5, p. 115; [Z] p. 115 fn | `crit_c5_dividend_record()`: **rolling 20 years** of uninterrupted payments (same as C14-4) · `ch5.dividend_years: 20` · history: 20 yrs | ✅ (Decision Q6) |
 | C5-4a | Price limit vs. long-run earnings | Price ≤ **25×** average EPS of the past **7** years | [G] Ch. 5, p. 115 | `crit_c5_pe_7yr()` · `ch5.max_pe_avg7: 25` · history: 7 yrs | ✅ |
@@ -71,7 +71,7 @@ Every criterion returns `(status, value, threshold)`, where `status` is one of:
 | Industrial (default) | everything not listed below | all |
 | Railroad | SIC 4011, 4013 | screened **as industrial** (Decision Q12b). [G] p. 362 note printed: "no compelling reason" to own them. |
 | Public utility | SIC 4911–4949, 4961, 4971, 4991 | C14-2c instead of C14-2a/2b. C5-2c uses the 30% threshold. |
-| Financial | SIC 6000–6799 | **Only C14-6 and C14-7** (price vs. earnings and book value, [G] p. 361). All other tests → `N/A` (Decision Q12a). |
+| Financial | SIC 6000–6799 | **C14-6, C14-7, and the Chapter 5 price tests C5-4a and C5-4b** (price vs. earnings, [G] p. 361). C14-1…C14-5, C5-2a/2b/2c and C5-3 → `N/A` (Decision Q12a). |
 
 SIC ranges are in config (`sectors.*`). Source [EXT]: SEC, *Standard Industrial Classification (SIC) Code List*, https://www.sec.gov/search-filings/standard-industrial-classification-sic-code-list. EDGAR reports each filer's SIC code.
 

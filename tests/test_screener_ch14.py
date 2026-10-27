@@ -128,3 +128,10 @@ def test_financials_only_price_tests(cfg):
               crit_earnings_stability, crit_dividend_record, crit_earnings_growth):
         r = f(c, Sector.FINANCIAL, cfg, 2026)
         assert r.status is Status.NA and r.note == "not specified for financials (p. 361)"
+
+
+def test_c14_price_guard_zero_price(cfg):
+    c = make_company(price=0.0)
+    for fn in (crit_size, crit_pe_3yr, crit_price_to_book):
+        r = fn(c, Sector.INDUSTRIAL, cfg, 2026)
+        assert r.status is Status.INSUFFICIENT_DATA and r.note == "price missing or ≤ 0", fn.__name__

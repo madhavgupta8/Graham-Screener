@@ -28,12 +28,22 @@ def _avg3(c: CompanyData, cfg: dict) -> float | None:
     return avg_eps(c.eps_diluted, c.latest_fiscal_year, cfg["ch14"]["growth_avg_years"])
 
 
+_BAD_PRICE = "price missing or ≤ 0"
+
+
+def _no_price(c: CompanyData) -> bool:
+    """True when price is None or ≤ 0 (guards price-based criteria against false PASS)."""
+    return c.price is None or c.price <= 0
+
+
 def crit_size(c: CompanyData, sector: Sector, cfg: dict, as_of_year: int) -> CriterionResult:
     """C14-1, p. 348 / Zweig p. 369: market value >= min_market_cap (all sectors but financial)."""
     rid = "C14-1"
     if sector is Sector.FINANCIAL:
         return na(rid, _FIN_NOTE)
     limit = cfg["ch14"]["min_market_cap"]
+    if _no_price(c):
+        return insufficient(rid, f"≥ {limit:,.0f} market value (C14-1, p. 369)", _BAD_PRICE)
     return check_min(rid, market_cap(c), limit, _tol(cfg),
                      f"≥ {limit:,.0f} market value (C14-1, p. 369)",
                      "" if market_cap(c) is not None else "price or shares missing")
@@ -161,13 +171,13 @@ def crit_pe_3yr(c: CompanyData, sector: Sector, cfg: dict, as_of_year: int) -> C
     rid = "C14-6"
     limit = cfg["ch14"]["max_pe_avg3"]
     thr = f"≤ {limit}× avg EPS 3y (C14-6, p. 349)"
+    if _no_price(c):
+        return insufficient(rid, thr, _BAD_PRICE)
     avg3 = _avg3(c, cfg)
     if avg3 is None:
         return insufficient(rid, thr, "3-yr EPS history missing")
     if avg3 <= 0:
         return fail(rid, None, thr, "3-yr avg EPS ≤ 0")
-    if c.price is None:
-        return insufficient(rid, thr, "price missing")
     return check_max(rid, pe(c.price, avg3), limit, _tol(cfg), thr)
 
 
@@ -177,6 +187,8 @@ def crit_price_to_book(c: CompanyData, sector: Sector, cfg: dict,
     rid = "C14-7"
     max_pb, max_x = cfg["ch14"]["max_pb"], cfg["ch14"]["max_pe_x_pb"]
     thr = f"P/B ≤ {max_pb} or P/E×P/B ≤ {max_x} (C14-7, p. 349)"
+    if _no_price(c):
+        return insufficient(rid, thr, _BAD_PRICE)
     if c.equity is not None and c.equity <= 0:
         return fail(rid, None, thr, "equity ≤ 0")
     book = pb(c)
@@ -209,6 +221,8 @@ def crit_c5_large(c: CompanyData, sector: Sector, cfg: dict, as_of_year: int) ->
     if sector is Sector.FINANCIAL:
         return na(rid, _FIN_NOTE)
     limit = cfg["ch5"]["min_market_cap"]
+    if _no_price(c):
+        return insufficient(rid, f"≥ {limit:,.0f} market cap (C5-2a, p. 123)", _BAD_PRICE)
     mc = market_cap(c)
     return check_min(rid, mc, limit, _tol(cfg), f"≥ {limit:,.0f} market cap (C5-2a, p. 123)",
                      "" if mc is not None else "price or shares missing")
@@ -264,6 +278,8 @@ def crit_c5_pe_7yr(c: CompanyData, sector: Sector, cfg: dict, as_of_year: int) -
     rid = "C5-4a"
     n, limit = cfg["ch5"]["avg_years"], cfg["ch5"]["max_pe_avg7"]
     thr = f"≤ {limit}× avg EPS {n}y (C5-4a, p. 115)"
+    if _no_price(c):
+        return insufficient(rid, thr, _BAD_PRICE)
     if c.latest_fiscal_year is None:
         return insufficient(rid, thr, "latest fiscal year unknown")
     avg = avg_eps(c.eps_diluted, c.latest_fiscal_year, n)
@@ -271,8 +287,6 @@ def crit_c5_pe_7yr(c: CompanyData, sector: Sector, cfg: dict, as_of_year: int) -
         return insufficient(rid, thr, f"{n}-yr EPS history missing")
     if avg <= 0:
         return fail(rid, None, thr, f"{n}-yr avg EPS ≤ 0")
-    if c.price is None:
-        return insufficient(rid, thr, "price missing")
     return check_max(rid, pe(c.price, avg), limit, _tol(cfg), thr)
 
 
@@ -281,12 +295,12 @@ def crit_c5_pe_ttm(c: CompanyData, sector: Sector, cfg: dict, as_of_year: int) -
     rid = "C5-4b"
     limit = cfg["ch5"]["max_pe_ttm"]
     thr = f"≤ {limit}× TTM EPS (C5-4b, p. 115)"
+    if _no_price(c):
+        return insufficient(rid, thr, _BAD_PRICE)
     if c.eps_ttm is None:
         return insufficient(rid, thr, "TTM EPS missing")
     if c.eps_ttm <= 0:
         return fail(rid, None, thr, "TTM EPS ≤ 0")
-    if c.price is None:
-        return insufficient(rid, thr, "price missing")
     return check_max(rid, pe(c.price, c.eps_ttm), limit, _tol(cfg), thr)
 
 
