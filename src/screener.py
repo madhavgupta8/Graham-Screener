@@ -230,7 +230,7 @@ def crit_c5_prominent(c: CompanyData, peers: list[CompanyData], cfg: dict) -> Cr
     if n < min_peers:
         return insufficient(rid, thr, f"{n} peers with revenue (< {min_peers}). {_PROMINENCE_NOTE}")
     rank = revs.index(c.revenue) + 1
-    return check_max(rid, rank / n, q, 0.0, thr, f"rank {rank} of {n}. {_PROMINENCE_NOTE}")
+    return check_max(rid, rank / n, q, _tol(cfg), thr, f"rank {rank} of {n}. {_PROMINENCE_NOTE}")
 
 
 def crit_c5_conservative_financing(c: CompanyData, sector: Sector, cfg: dict,

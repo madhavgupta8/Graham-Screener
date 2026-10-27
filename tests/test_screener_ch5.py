@@ -80,3 +80,11 @@ def test_c5_4b_pe_ttm(cfg):
     assert crit_c5_pe_ttm(make_company(eps_ttm=-1.0), I, cfg, 2026).status is Status.FAIL
     assert crit_c5_pe_ttm(make_company(eps_ttm=None), I, cfg, 2026).status is Status.INSUFFICIENT_DATA
     assert crit_c5_pe_ttm(make_company(), F, cfg, 2026).status is Status.PASS
+
+
+def test_c5_2b_near_miss_band(cfg):
+    revs = [(f"P{i}", (20 - i) * 1e9) for i in range(11)]
+    peers = [make_company(ticker=t, sic=2080, revenue=r) for t, r in revs]
+    r = crit_c5_prominent(peers[3], peers, cfg)          # rank 4 of 11 = 0.3636
+    assert r.status is Status.NEAR_MISS and "p. 123" in r.note
+    assert crit_c5_prominent(peers[4], peers, cfg).status is Status.FAIL   # 5/11 = 0.4545
