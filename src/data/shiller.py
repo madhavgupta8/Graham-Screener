@@ -30,7 +30,10 @@ def _month(x: float) -> str:
 def parse_shiller_rows(rows: list[list], earnings_avg_years: int) -> dict:
     """Latest CAPE, price, earnings yield (avg of n years of E / latest P) and dividend yield (M-1, M-2)."""
     hi = next(i for i, r in enumerate(rows) if r and r[0] == "Date")
-    header = rows[hi]
+    header = [c.strip() if isinstance(c, str) else c for c in rows[hi]]
+    missing = [n for n in ("P", "D", "E", "CAPE") if n not in header]
+    if missing:
+        raise ValueError(f"Shiller header row lacks column(s): {', '.join(missing)}")
     col = {name: header.index(name) for name in ("P", "D", "E", "CAPE")}
     data = [r for r in rows[hi + 1:] if r and _num(r[0]) is not None]
 

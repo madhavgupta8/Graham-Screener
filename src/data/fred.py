@@ -17,7 +17,7 @@ class FredClient:
         for obs in payload.get("observations", []):
             try:
                 return float(obs["value"]) / 100, obs["date"]
-            except (ValueError, KeyError):
+            except (ValueError, KeyError, TypeError):
                 continue  # "." means no value
         return None
 

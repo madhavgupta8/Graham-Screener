@@ -1,4 +1,4 @@
-"""Alpha Vantage DIVIDENDS client (D-2 dividend record). Keys never reach cache files, notes or exceptions."""
+"""Alpha Vantage DIVIDENDS client (C14-4 p. 348 / C5-3 p. 115 dividend record). Keys never reach cache files, notes or exceptions."""
 import json
 import time
 from collections.abc import Callable
@@ -33,7 +33,7 @@ class AlphaVantageClient:
         return message.replace(self.key, "***") if self.key else message
 
     def _parse(self, payload: dict) -> tuple[dict[int, float], int | None, None]:
-        """Sum `amount` by ex-dividend year (D-2, p. 351)."""
+        """Sum `amount` by ex-dividend year (C14-4, p. 348; C5-3, p. 115)."""
         data = payload["data"]
         by_year: dict[int, float] = {}
         for row in data:
@@ -42,7 +42,7 @@ class AlphaVantageClient:
         return by_year, (self.coverage_start if data else None), None
 
     def dividends_by_year(self, ticker: str) -> tuple[dict[int, float], int | None, str | None]:
-        """Return (dividends summed by ex-date year, coverage start year, error note) (D-2, p. 351)."""
+        """Return (dividends summed by ex-date year, coverage start year, error note) (C14-4, p. 348; C5-3, p. 115)."""
         url = URL.format(ticker=ticker, key=self.key)
         cached = self.cache.get(url, self.ttl_days)
         if cached is not None:
@@ -57,10 +57,15 @@ class AlphaVantageClient:
         budget[day] = budget.get(day, 0) + 1
         self.cache.root.mkdir(parents=True, exist_ok=True)
         self._budget_path.write_text(json.dumps(budget))
+        self._last = self.clock()  # recorded before the call so a raising fetch still spaces the next one
         payload = self.fetch(url, {})
         self._last = self.clock()
         if not isinstance(payload, dict) or "Information" in payload or "Note" in payload or "data" not in payload:
             msg = (payload.get("Information") or payload.get("Note")) if isinstance(payload, dict) else None
             return {}, None, self._redact(str(msg or "Alpha Vantage response had no dividend data"))
+        try:
+            parsed = self._parse(payload)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return {}, None, "Alpha Vantage payload could not be parsed"
         self.cache.put(url, payload)
-        return self._parse(payload)
+        return parsed

@@ -176,3 +176,40 @@ def test_fred_skips_dot_and_converts_percent(tmp_path):
 def test_fred_no_usable_observation(tmp_path):
     fetch = lambda u, h: {"observations": [{"date": "2026-10-01", "value": "."}]}
     assert FredClient(fetch, DiskCache(tmp_path), "K", cfg_stub).aaa_yield() == (None, "")
+
+
+# --- review fixes --------------------------------------------------------------
+def test_av_failed_fetch_still_spaces_next_call_and_counts_budget(tmp_path):
+    from src.data.http import DataError
+    sleeps = []
+
+    def fetch(url, h):
+        raise DataError("HTTP 500")
+
+    client = AlphaVantageClient(fetch, DiskCache(tmp_path), "K", cfg_stub, sleep=sleeps.append,
+                                clock=lambda: 0.0, today=lambda: date(2026, 10, 26))
+    for t in ("A", "B"):
+        with pytest.raises(DataError):
+            client.dividends_by_year(t)
+    assert sleeps == [15]
+    assert json.loads((tmp_path / "av_budget.json").read_text()) == {"2026-10-26": 2}
+
+
+def test_av_malformed_payload_not_cached(tmp_path):
+    bad = {"symbol": "KO", "data": [{"ex_dividend_date": "2024-12-13", "amount": "n/a"}]}
+    client = AlphaVantageClient(lambda u, h: bad, DiskCache(tmp_path), "K", cfg_stub, sleep=lambda s: None)
+    assert client.dividends_by_year("KO") == ({}, None, "Alpha Vantage payload could not be parsed")
+    assert not any(p.suffix == ".json" and p.name != "av_budget.json" for p in tmp_path.rglob("*"))
+
+
+def test_fred_null_value_skipped(tmp_path):
+    fetch = lambda u, h: {"observations": [{"date": "2026-10-01", "value": None},
+                                           {"date": "2026-09-01", "value": "6.0"}]}
+    assert FredClient(fetch, DiskCache(tmp_path), "K", cfg_stub).aaa_yield() == (pytest.approx(0.06), "2026-09-01")
+
+
+def test_shiller_header_stripped_and_missing_column_error():
+    rows = [["Date", "P ", "D", "E", "CAPE"], [2025.1, 10.0, 1.0, 2.0, 30.0]]
+    assert parse_shiller_rows(rows, 1)["cape"] == 30.0
+    with pytest.raises(ValueError, match="CAPE"):
+        parse_shiller_rows([["Date", "P", "D", "E"]], 1)
