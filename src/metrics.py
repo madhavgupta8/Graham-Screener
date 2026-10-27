@@ -1,0 +1,116 @@
+"""Graham metrics. Each returns None when inputs are missing; none raises on <= 0 inputs."""
+from src.data.models import CompanyData
+
+
+def avg_eps(eps: dict[int, float], end_year: int, n: int) -> float | None:
+    """C14-6, p. 349 / C14-5 method p. 319: mean EPS of end_year-n+1..end_year; None if any year missing."""
+    years = range(end_year - n + 1, end_year + 1)
+    if n <= 0 or any(y not in eps for y in years):
+        return None
+    return sum(eps[y] for y in years) / n
+
+
+def market_cap(c: CompanyData) -> float | None:
+    """C14-1: price x shares outstanding."""
+    if c.price is None or c.shares_outstanding is None:
+        return None
+    return c.price * c.shares_outstanding
+
+
+def total_debt(c: CompanyData, cfg: dict) -> float | None:
+    """D-6, p. 122: long-term debt plus the components enabled under debt.include_*.
+
+    Missing components count as 0; None only if every involved component is missing.
+    """
+    d = cfg["debt"]
+    parts = [c.long_term_debt]
+    if d["include_current_portion"]:
+        parts.append(c.current_portion_ltd)
+    if d["include_short_term_borrowings"]:
+        parts.append(c.short_term_borrowings)
+    if d["include_lease_liabilities"]:
+        parts.append(c.lease_liabilities)
+    present = [p for p in parts if p is not None]
+    return sum(present) if present else None
+
+
+def working_capital(c: CompanyData) -> float | None:
+    """C14-2b: current assets minus current liabilities."""
+    if c.current_assets is None or c.current_liabilities is None:
+        return None
+    return c.current_assets - c.current_liabilities
+
+
+def pe(price: float | None, eps: float | None) -> float | None:
+    """C14-6, p. 349: price / EPS; None if either is missing or EPS <= 0."""
+    if price is None or eps is None or eps <= 0:
+        return None
+    return price / eps
+
+
+def pb(c: CompanyData) -> float | None:
+    """C14-7, p. 349: market cap / equity; None if equity missing or <= 0."""
+    mc = market_cap(c)
+    if mc is None or c.equity is None or c.equity <= 0:
+        return None
+    return mc / c.equity
+
+
+def p_tbv(c: CompanyData) -> float | None:
+    """C14-7, p. 349: market cap / tangible book (equity - goodwill - intangibles); None if <= 0."""
+    mc = market_cap(c)
+    if mc is None or c.equity is None:
+        return None
+    tbv = c.equity - (c.goodwill or 0.0) - (c.intangibles or 0.0)
+    if tbv <= 0:
+        return None
+    return mc / tbv
+
+
+def eps_for_growth(c: CompanyData) -> dict[int, float]:
+    """D-7: continuing-ops diluted EPS where present, else diluted EPS."""
+    merged = dict(c.eps_diluted)
+    merged.update(c.eps_cont_ops_diluted)
+    return merged
+
+
+def eps_growth(c: CompanyData, cfg: dict) -> float | None:
+    """C14-5, p. 348 / method p. 319: recent-average EPS over the average `span` years earlier, minus 1.
+
+    None if the fiscal year is unknown, any year is missing, or the base average is <= 0.
+    """
+    t = c.latest_fiscal_year
+    if t is None:
+        return None
+    n = cfg["ch14"]["growth_avg_years"]
+    span = cfg["ch14"]["growth_span_years"]
+    eps = eps_for_growth(c)
+    end = avg_eps(eps, t, n)
+    base = avg_eps(eps, t - span, n)
+    if end is None or base is None or base <= 0:
+        return None
+    return end / base - 1
+
+
+def stability_index(eps: dict[int, float], end_year: int, years: int = 10) -> float | None:
+    """D-4, p. 333: worst EPS_y / avg(EPS_{y-3..y-1}) over the last `years` years, capped at 1.0.
+
+    Years lacking four years of data or with a non-positive prior-3 average are skipped;
+    None if no year qualifies.
+    """
+    ratios = []
+    for y in range(end_year - years + 1, end_year + 1):
+        if any(k not in eps for k in (y, y - 1, y - 2, y - 3)):
+            continue
+        prior = (eps[y - 1] + eps[y - 2] + eps[y - 3]) / 3
+        if prior > 0:
+            ratios.append(eps[y] / prior)
+    return min(1.0, min(ratios)) if ratios else None
+
+
+def earnings_yield_avg3(c: CompanyData, years: int = 3) -> float | None:
+    """C14-6, p. 349: average diluted EPS over `years` years divided by price."""
+    if c.latest_fiscal_year is None or c.price is None or c.price <= 0:
+        return None
+    avg = avg_eps(c.eps_diluted, c.latest_fiscal_year, years)
+    return None if avg is None else avg / c.price
