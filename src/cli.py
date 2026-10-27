@@ -120,7 +120,7 @@ def cmd_screen(cfg, clients, as_of: date) -> None:
     write_screen_csv(rows, OUT_DIR / f"screen_{d}.csv")
     passed = {r.ticker for r in rows if r.overall == Status.PASS}
     chosen = [c for c in companies if c.ticker in passed]
-    aaa, _ = clients.fred.aaa_yield()
+    aaa = load_market(lambda: {}, clients.fred, cfg, as_of).aaa_yield
     write_portfolio_csv([check_diversification(len(chosen), cfg),
                          check_portfolio_earnings_yield(chosen, aaa)], OUT_DIR / f"portfolio_{d}.csv")
     for status, n in sorted(Counter(str(r.overall) for r in rows).items()):

@@ -41,11 +41,11 @@ One row per ticker: `ticker, name, sector, overall, ch5_overall`, then for each 
 The 3-year P/E averaging span is `ch14.growth_avg_years`. Prominence (C5-2b) is relative to the tickers in your universe only, not the whole market; with fewer than `ch5.min_peers` peers it is `INSUFFICIENT_DATA`.
 
 ### `plan` -> `plan_{date}.csv`, `dca_{date}.csv` (plus the market CSV)
-`plan`: portfolio size, market state, target stock %, initial stock and bond dollars, per-holding dollars (stock dollars / `portfolio.target_issues`), next rebalance date. `dca`: the dollar-cost-averaging schedule (`date, amount, stock_amount, bond_amount, status, note`). While the market is HIGH a new plan is `deferred` (DCA-5); start is `dca.start_date` or the first day of next month.
+`plan`: portfolio size, market state, target stock % (`target_stock_pct`, a fraction such as 0.5), initial stock and bond dollars, per-holding dollars (stock dollars / `portfolio.target_issues`), next rebalance date. `dca`: the dollar-cost-averaging schedule (`date, amount, stock_amount, bond_amount, status, note`). While the market is HIGH a new plan is `deferred` (DCA-5); start is `dca.start_date` or the first day of next month.
 
 ## Data sources and limits
 
-- **SEC EDGAR** (XBRL company facts): fundamentals and EPS. History depends on what a company filed in XBRL (roughly 2009 onward); short histories give `INSUFFICIENT_DATA`, not `FAIL`. Requests are limited to SEC's 10/second.
+- **SEC EDGAR** (XBRL company facts): fundamentals and EPS. History depends on what a company filed in XBRL (roughly 2009 onward); short histories give `INSUFFICIENT_DATA`, not `FAIL`. Requests are spaced by `data.edgar.max_requests_per_sec` (SEC's limit).
 - **Alpha Vantage** dividends: the free key allows 25 calls per day, so the first fill of a large universe takes days. Throttled tickers get `INSUFFICIENT_DATA` on the dividend rules (C14-4, C5-3) with a note; results are cached for 90 days. Coverage starts in 1999.
 - **Alpaca** market-data snapshots (`data.alpaca.markets`) for latest prices.
 - **FRED** series AAA for the Aaa corporate bond yield.

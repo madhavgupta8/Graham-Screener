@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+import xlrd
 from dotenv import dotenv_values
 
 from src.data.alpaca import AlpacaClient
@@ -62,9 +63,14 @@ def load_companies(tickers: list[str], edgar, av, alpaca, cfg: dict) -> list[Com
             sic, name = edgar.sic_and_name(cik)
             fields = edgar.company_fields(cik)
             notes = list(fields.pop("notes", []))
-            by_year, start, err = av.dividends_by_year(t)
-            if err:
-                notes.append(err)
+            by_year, start = {}, None
+            try:
+                by_year, start, err = av.dividends_by_year(t)
+                if err:
+                    notes.append(err)
+            except DataError as e:
+                by_year, start = {}, None
+                notes.append(f"dividends unavailable: {e}")
             companies.append(CompanyData(ticker=t, name=name, sic=sic, dividends_by_year=by_year,
                                          dividend_coverage_start=start, notes=notes, **fields))
         except DataError as e:
@@ -90,7 +96,7 @@ def load_market(shiller_fn: Callable[[], dict], fred, cfg: dict, today: date) ->
     notes: dict[str, str] = {}
     try:
         d = shiller_fn()
-    except DataError as e:
+    except (DataError, ValueError, xlrd.XLRDError) as e:
         notes["shiller"] = f"Shiller unavailable: {e}"
     aaa, aaa_asof = None, ""
     try:

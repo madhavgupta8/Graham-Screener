@@ -4,7 +4,8 @@ from datetime import date
 import pytest
 
 from src.cli import write_dca_csv, write_market_csv, write_plan_csv, write_screen_csv
-from src.data.loader import build_clients
+from src.data.http import DataError
+from src.data.loader import build_clients, load_companies, load_market
 from src.data.models import MarketInputs
 from src.dca import build_schedule
 from src.market_level import MarketState, assess_market
@@ -21,6 +22,9 @@ def test_screen_csv_has_why_columns(tmp_path, cfg):
     cols = header.split(",")
     assert cols[:5] == ["ticker", "name", "sector", "overall", "ch5_overall"]
     assert cols[-2:] == ["stability_index", "notes"]
+    row = next(csv.DictReader((tmp_path / "s.csv").open()))
+    assert row["C14-6_status"] == rows[0].results[7].status
+    assert row["C8-1_status"] == rows[0].info[0].status
 
 
 def test_missing_env_names_variable_not_value(cfg):
@@ -55,3 +59,82 @@ def test_market_csv_has_state_and_flag(tmp_path, cfg):
     write_market_csv(a, m, tmp_path / "m.csv")
     text = (tmp_path / "m.csv").read_text()
     assert "HIGH" in text and a.flags[0] in text and "Shiller, 2026-10" in text
+
+
+class FakeEdgar:
+    def __init__(self, missing=(), broken=()):
+        self.missing, self.broken = set(missing), set(broken)
+
+    def cik_for(self, t):
+        return None if t in self.missing else hash(t) % 1000 + 1
+
+    def sic_and_name(self, cik):
+        return 2080, f"Co{cik}"
+
+    def company_fields(self, cik):
+        if cik in {hash(t) % 1000 + 1 for t in self.broken}:
+            raise DataError("HTTP 500 for https://example.test/x")
+        return dict(equity=1e9, notes=["edgar note"])
+
+
+class FakeAv:
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def dividends_by_year(self, t):
+        if self.fail:
+            raise DataError("timeout for https://example.test/av")
+        return {2020: 1.0}, 1999, None
+
+
+class FakeAlpaca:
+    def __init__(self):
+        self.calls = []
+
+    def latest_prices(self, tickers):
+        self.calls.append(list(tickers))
+        return {t: 10.0 for t in tickers}
+
+
+def test_load_companies_ticker_not_found(cfg):
+    out = load_companies(["AAA", "ZZZ"], FakeEdgar(missing=["ZZZ"]), FakeAv(), FakeAlpaca(), cfg)
+    assert "ticker not found in EDGAR" in out[1].notes
+    assert out[0].price == 10.0 and out[0].dividends_by_year == {2020: 1.0}
+
+
+def test_load_companies_edgar_error_degrades_one_ticker(cfg):
+    alp = FakeAlpaca()
+    out = load_companies(["AAA", "BBB", "CCC"], FakeEdgar(broken=["BBB"]), FakeAv(), alp, cfg)
+    assert any("HTTP 500" in n for n in out[1].notes) and out[1].equity is None
+    assert out[0].equity == 1e9 and out[2].equity == 1e9
+    assert len(alp.calls) == 1 and set(alp.calls[0]) == {"AAA", "CCC"}
+
+
+def test_load_companies_av_error_keeps_edgar_and_price(cfg):
+    out = load_companies(["AAA"], FakeEdgar(), FakeAv(fail=True), FakeAlpaca(), cfg)
+    c = out[0]
+    assert c.equity == 1e9 and c.price == 10.0
+    assert c.dividends_by_year == {} and c.dividend_coverage_start is None
+    assert any(n.startswith("dividends unavailable:") for n in c.notes)
+
+
+class FakeFred:
+    def aaa_yield(self):
+        return 0.06, "2026-09-01"
+
+
+def test_load_market_shiller_value_error(cfg):
+    def boom():
+        raise ValueError("ie_data.xls link not found on Shiller page")
+    m = load_market(boom, FakeFred(), cfg, date(2026, 10, 26))
+    assert m.cape is None and "Shiller unavailable" in m.sources["cape"]
+    assert m.aaa_yield == 0.06
+    assert assess_market(m, cfg).state is MarketState.UNKNOWN
+
+
+def test_load_market_override_aaa(cfg):
+    cfg = {**cfg, "market": {**cfg["market"], "overrides": {"aaa_yield": 0.05}}}
+    d = dict(cape=30.0, cape_month="2026-10", earnings_yield=0.03, earnings_month="2026-06",
+             dividend_yield=0.01, dividend_month="2026-06")
+    m = load_market(lambda: d, FakeFred(), cfg, date(2026, 10, 26))
+    assert m.aaa_yield == 0.05 and m.sources["aaa_yield"] == "manual override"
