@@ -150,3 +150,22 @@ def test_eps_ttm_without_prior_year_ytd_falls_back_to_fy(tmp_path):
     f = c.company_fields(1)
     assert f["eps_ttm"] == 2.0
     assert "eps_ttm = FY EPS (no prior-year YTD comparison)" in f["notes"]
+
+
+def test_eps_prefers_usd_per_share_unit_over_pure(edgar):
+    f = edgar.company_fields(1234)
+    assert 2005 not in f["eps_diluted"] and len(f["eps_diluted"]) == 13
+
+
+def test_unit_fallback_merges_all_units_when_expected_absent(tmp_path):
+    facts = {"facts": {"us-gaap": {"AssetsCurrent": {"units": {"EUR": [_inst("2025-12-31", 7.0)]}},
+             "EarningsPerShareDiluted": {"units": {"USD/shares": [_fy(2025, 2.0)]}}}, "dei": {}}}
+    c = EdgarClient(lambda url, h: facts, DiskCache(tmp_path), "UA", {"ttl_days": 1})
+    assert c.company_fields(1)["current_assets"] == 7.0
+
+
+def test_empty_eps_adds_note(tmp_path):
+    facts = {"facts": {"us-gaap": {}, "dei": {}}}
+    c = EdgarClient(lambda url, h: facts, DiskCache(tmp_path), "UA", {"ttl_days": 1})
+    f = c.company_fields(1)
+    assert f["eps_diluted"] == {} and "no annual diluted EPS facts found in EDGAR" in f["notes"]

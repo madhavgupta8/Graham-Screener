@@ -12,6 +12,10 @@ REVENUE_TAGS = ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax
 LEASE_TAGS = ["OperatingLeaseLiabilityNoncurrent", "OperatingLeaseLiabilityCurrent",
               "FinanceLeaseLiabilityNoncurrent", "FinanceLeaseLiabilityCurrent"]
 ANNUAL_DAYS = (350, 380)
+# XBRL unit expected per tag kind (data-format parameter, not a book threshold)
+EPS_TAGS = {"EarningsPerShareDiluted", "IncomeLossFromContinuingOperationsPerDilutedShare"}
+SHARES_TAGS = {"EntityCommonStockSharesOutstanding"}
+EPS_UNIT, SHARES_UNIT, MONEY_UNIT = "USD/shares", "shares", "USD"
 
 
 def _days(fact: dict) -> int:
@@ -46,8 +50,12 @@ class EdgarClient:
     # --- companyfacts helpers -------------------------------------------------
     @staticmethod
     def _facts(gaap: dict, tag: str) -> list[dict]:
+        """Facts under the tag's expected unit; if that unit is absent, the merge of all units."""
         units = gaap.get(tag, {}).get("units", {})
-        return next(iter(units.values()), []) if units else []
+        want = EPS_UNIT if tag in EPS_TAGS else SHARES_UNIT if tag in SHARES_TAGS else MONEY_UNIT
+        if want in units:
+            return units[want]
+        return [f for facts in units.values() for f in facts]
 
     def _annual_facts(self, gaap: dict, tag: str) -> dict[int, dict]:
         """Annual duration facts from 10-K filings (D-1, D-7); the latest `filed` wins per fiscal year."""
@@ -145,6 +153,8 @@ class EdgarClient:
         cont = self._annual(gaap, "IncomeLossFromContinuingOperationsPerDilutedShare")
         latest = max(eps) if eps else None
         floor = eps_facts[latest]["end"] if latest is not None else ""
+        if not eps:
+            notes.append("no annual diluted EPS facts found in EDGAR")
         for year in sorted(eps):
             if year not in cont:
                 notes.append(f"EPS fallback used for {year} (D-7)")
