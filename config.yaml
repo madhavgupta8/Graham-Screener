@@ -52,7 +52,11 @@ dca:
   start_date: null                  # null = first day of next month
 data:
   cache_dir: .cache
-  edgar: {ttl_days: 7, max_requests_per_sec: 10}
+  edgar:
+    ttl_days: 7
+    max_requests_per_sec: 10
+    cik_overrides:   # ticker -> CIK, consulted before SEC's company_tickers.json
+      XOM: 34088     # SEC's ticker file maps XOM to a 2025 holding-company CIK with no XBRL history
   alphavantage: {ttl_days: 90, daily_limit: 25, dividend_coverage_start: 1999, min_interval_s: 15}   # space calls; possible per-minute cap on free keys
   alpaca: {base_url: "https://data.alpaca.markets", feed: iex, batch_size: 100}
   fred: {series_id: AAA, ttl_days: 1}

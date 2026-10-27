@@ -169,3 +169,33 @@ def test_empty_eps_adds_note(tmp_path):
     c = EdgarClient(lambda url, h: facts, DiskCache(tmp_path), "UA", {"ttl_days": 1})
     f = c.company_fields(1)
     assert f["eps_diluted"] == {} and "no annual diluted EPS facts found in EDGAR" in f["notes"]
+
+
+def test_equity_fallback_tag_with_note(tmp_path):
+    tag = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    f = _client(tmp_path, {tag: [_inst("2025-12-31", 9.0)]}).company_fields(1)
+    assert f["equity"] == 9.0
+    assert "equity includes noncontrolling interest (fallback tag, D-5)" in f["notes"]
+
+
+def test_equity_primary_tag_wins_without_note(tmp_path):
+    tag = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    f = _client(tmp_path, {"StockholdersEquity": [_inst("2025-12-31", 8.0)],
+                           tag: [_inst("2025-12-31", 9.0)]}).company_fields(1)
+    assert f["equity"] == 8.0 and not any("noncontrolling" in n for n in f["notes"])
+
+
+def test_52_53_week_year_end_labels_without_collision(tmp_path):
+    def p(start, end, val, filed):
+        return {"start": start, "end": end, "val": val, "fy": 0, "fp": "FY", "form": "10-K", "filed": filed}
+    eps = [p("2010-12-27", "2012-01-01", 1.0, "2012-02-20"), p("2012-01-02", "2012-12-30", 2.0, "2013-02-20")]
+    facts = {"facts": {"us-gaap": {"EarningsPerShareDiluted": {"units": {"USD/shares": eps}}}, "dei": {}}}
+    c = EdgarClient(lambda url, h: facts, DiskCache(tmp_path), "UA", {"ttl_days": 1})
+    assert c.company_fields(1)["eps_diluted"] == {2011: 1.0, 2012: 2.0}
+
+
+def test_cik_override_skips_fetch(tmp_path):
+    def boom(url, h):
+        raise AssertionError("fetch must not be called")
+    c = EdgarClient(boom, DiskCache(tmp_path), "UA", {"ttl_days": 1, "cik_overrides": {"XOM": 34088}})
+    assert c.cik_for("xom") == 34088

@@ -12,6 +12,10 @@ REVENUE_TAGS = ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax
 LEASE_TAGS = ["OperatingLeaseLiabilityNoncurrent", "OperatingLeaseLiabilityCurrent",
               "FinanceLeaseLiabilityNoncurrent", "FinanceLeaseLiabilityCurrent"]
 ANNUAL_DAYS = (350, 380)
+# 52/53-week calendars: a fiscal year ending on or before this day of January (e.g. 2012-01-01)
+# belongs to the previous calendar year, so it does not collide with the next year's period.
+LATE_YEAR_END_CUTOFF = (1, 7)  # (month, day)
+EQUITY_TAGS = ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]
 # XBRL unit expected per tag kind (data-format parameter, not a book threshold)
 EPS_TAGS = {"EarningsPerShareDiluted", "IncomeLossFromContinuingOperationsPerDilutedShare"}
 SHARES_TAGS = {"EntityCommonStockSharesOutstanding"}
@@ -22,10 +26,17 @@ def _days(fact: dict) -> int:
     return (date.fromisoformat(fact["end"]) - date.fromisoformat(fact["start"])).days
 
 
+def _fiscal_year(end: str) -> int:
+    """Fiscal year of a 10-K period ending `end` (ISO date); early-January ends map to the prior year."""
+    d = date.fromisoformat(end)
+    return d.year - 1 if (d.month, d.day) <= LATE_YEAR_END_CUTOFF else d.year
+
+
 class EdgarClient:
     def __init__(self, fetch: Fetch, cache: DiskCache, user_agent: str, cfg: dict):
         self.fetch, self.cache, self.user_agent = fetch, cache, user_agent
         self.ttl_days = cfg["ttl_days"]
+        self.cik_overrides = {k.upper(): int(v) for k, v in (cfg.get("cik_overrides") or {}).items()}
 
     def _get(self, url: str) -> dict:
         cached = self.cache.get(url, self.ttl_days)
@@ -36,7 +47,9 @@ class EdgarClient:
         return payload
 
     def cik_for(self, ticker: str) -> int | None:
-        """Look up a CIK from SEC company_tickers.json, case-insensitive."""
+        """Config override first, else SEC company_tickers.json; case-insensitive."""
+        if ticker.upper() in self.cik_overrides:
+            return self.cik_overrides[ticker.upper()]
         for row in self._get(TICKERS_URL).values():
             if row["ticker"].upper() == ticker.upper():
                 return int(row["cik_str"])
@@ -63,7 +76,7 @@ class EdgarClient:
         for f in self._facts(gaap, tag):
             if (f.get("form", "").startswith("10-K") and f.get("fp") == "FY" and "start" in f
                     and ANNUAL_DAYS[0] <= _days(f) <= ANNUAL_DAYS[1]):
-                fy = int(f["end"][:4])
+                fy = _fiscal_year(f["end"])
                 if fy not in best or f["filed"] > best[fy]["filed"]:
                     best[fy] = f
         return best
@@ -168,6 +181,12 @@ class EdgarClient:
 
         leases = [v for v in (self._instant(gaap, t, floor) for t in LEASE_TAGS) if v is not None]
 
+        equity = self._instant(gaap, EQUITY_TAGS[0], floor)
+        if equity is None:
+            equity = self._instant(gaap, EQUITY_TAGS[1], floor)
+            if equity is not None:
+                notes.append("equity includes noncontrolling interest (fallback tag, D-5)")
+
         return dict(
             eps_diluted=eps, eps_cont_ops_diluted=cont, eps_ttm=self._eps_ttm(gaap, eps, latest, notes),
             revenue=revenue,
@@ -177,7 +196,7 @@ class EdgarClient:
             current_portion_ltd=self._instant(gaap, "LongTermDebtCurrent", floor),
             short_term_borrowings=self._first_instant(gaap, ["ShortTermBorrowings", "CommercialPaper"], floor),
             lease_liabilities=sum(leases) if leases else None,
-            equity=self._instant(gaap, "StockholdersEquity", floor),
+            equity=equity,
             goodwill=self._instant(gaap, "Goodwill", floor),
             intangibles=self._instant(gaap, "IntangibleAssetsNetExcludingGoodwill", floor),
             shares_outstanding=self._shares(dei), latest_fiscal_year=latest, notes=notes,
