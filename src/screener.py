@@ -4,12 +4,12 @@ Every function has the signature (c, sector, cfg, as_of_year) -> CriterionResult
 All thresholds come from cfg; near-miss tolerance is screen.near_miss_tolerance
 (Table 14-3 notes, p. 355; RULES.md Q11).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.data.models import CompanyData
 from src.metrics import (avg_eps, earnings_yield_avg3, eps_for_growth, eps_growth,
-                         market_cap, p_tbv, pb, pe, stability_index, total_debt,
-                         working_capital)
+                         graham_number, market_cap, ncav_per_share, p_tbv, pb, pe,
+                         stability_index, tbv_per_share, total_debt, working_capital)
 from src.results import (CriterionResult, Status, check_count, check_max, check_min,
                          fail, insufficient, na, overall_status)
 from src.sectors import Sector, classify_sector, is_railroad
@@ -18,6 +18,7 @@ _FIN_NOTE = "not specified for financials (p. 361)"
 
 
 def _tol(cfg: dict) -> float:
+    """Q11, Table 14-3 notes, p. 355: near-miss tolerance from config."""
     return cfg["screen"]["near_miss_tolerance"]
 
 
@@ -32,7 +33,7 @@ _BAD_PRICE = "price missing or ≤ 0"
 
 
 def _no_price(c: CompanyData) -> bool:
-    """True when price is None or ≤ 0 (guards price-based criteria against false PASS)."""
+    """C14-1, C14-6, C14-7, pp. 348-349: True when price is None or ≤ 0 (no false PASS on price tests)."""
     return c.price is None or c.price <= 0
 
 
@@ -74,7 +75,7 @@ def crit_debt_vs_working_capital(c: CompanyData, sector: Sector, cfg: dict,
         return na(rid, _FIN_NOTE)
     if sector is Sector.UTILITY:
         return na(rid, "applies to industrials only (C14-2c, p. 356)")
-    limit = cfg["ch14"]["max_ltdebt_to_ncav"]
+    limit = cfg["ch14"]["max_debt_to_working_capital"]
     thr = f"≤ {limit}× working capital (C14-2b, p. 348)"
     debt, wc = total_debt(c, cfg), working_capital(c)
     if debt is None or wc is None:
@@ -305,12 +306,82 @@ def crit_c5_pe_ttm(c: CompanyData, sector: Sector, cfg: dict, as_of_year: int) -
 
 
 def info_near_tangible_book(c: CompanyData, cfg: dict) -> CriterionResult:
-    """C8-1, pp. 199-200: price / tangible book <= ch8.max_p_tbv. Informational only."""
+    """C8-1, pp. 199-200: price / tangible book <= ch8.max_p_tbv. Informational only.
+
+    The note shows tangible book value per share ([Z] p. 198 fn).
+    """
     rid = "C8-1"
     limit = cfg["ch8"]["max_p_tbv"]
     v = p_tbv(c)
+    tbvps = tbv_per_share(c)
+    note = "" if v is not None else "tangible book ≤ 0 or missing"
+    if tbvps is not None:
+        note = f"tangible book ${tbvps:,.2f}/share" + (f"; {note}" if note else "")
     return check_max(rid, v, limit, _tol(cfg), f"≤ {limit}× tangible book (C8-1, pp. 199–200 (informational))",
-                     "" if v is not None else "tangible book ≤ 0 or missing")
+                     note)
+
+
+def info_graham_number(c: CompanyData, cfg: dict) -> CriterionResult:
+    """C14-7G, derived from C14-7 p. 349: price / Graham Number <= ch14.max_price_to_graham_number.
+
+    Graham Number = sqrt(max_pe_x_pb x 3-yr avg EPS x book value per share). Informational only;
+    it is the same test as the P/E x P/B branch of C14-7, shown as a price per share.
+    """
+    rid = "C14-7G"
+    limit = cfg["ch14"]["max_price_to_graham_number"]
+    thr = f"price ≤ {limit}× Graham Number (C14-7G, derived from p. 349 (informational))"
+    if _no_price(c):
+        return insufficient(rid, thr, _BAD_PRICE)
+    avg3 = _avg3(c, cfg)
+    if avg3 is None or c.equity is None or not c.shares_outstanding:
+        return insufficient(rid, thr, "3-yr EPS, equity or shares missing")
+    if avg3 <= 0 or c.equity <= 0:
+        return fail(rid, None, thr, "3-yr avg EPS or equity ≤ 0: no Graham Number")
+    gn = graham_number(avg3, c, cfg["ch14"]["max_pe_x_pb"])
+    return check_max(rid, c.price / gn, limit, _tol(cfg), thr, f"Graham Number ${gn:,.2f}/share")
+
+
+def info_earnings_yield_vs_bond(c: CompanyData, cfg: dict, aaa_yield: float | None) -> CriterionResult:
+    """C14-P1s, pp. 350, 514-516: 3-yr earnings yield / Aaa yield >= ch14.min_ey_to_aaa, per stock.
+
+    Informational only; C14-P1 (p. 350) stays the portfolio-level rule.
+    """
+    rid = "C14-P1s"
+    limit = cfg["ch14"]["min_ey_to_aaa"]
+    thr = f"earnings yield ≥ {limit}× Aaa yield (C14-P1s, p. 350 (informational))"
+    if aaa_yield is None or aaa_yield <= 0:
+        return insufficient(rid, thr, "Aaa yield missing")
+    if _no_price(c):
+        return insufficient(rid, thr, _BAD_PRICE)
+    ey = earnings_yield_avg3(c, cfg["ch14"]["growth_avg_years"])
+    if ey is None:
+        return insufficient(rid, thr, "3-yr EPS history missing")
+    return check_min(rid, ey / aaa_yield, limit, _tol(cfg), thr,
+                     f"earnings yield {ey:.2%} vs Aaa {aaa_yield:.2%}")
+
+
+def info_ncav(c: CompanyData, sector: Sector, cfg: dict) -> CriterionResult:
+    """C15-1, D-8, pp. 390-391 (Table 15-2): price / NCAV per share <= ch15.max_price_to_ncav.
+
+    Enterprising-investor bargain test; informational only. N/A for financials (Decision Q12).
+    """
+    rid = "C15-1"
+    if sector is Sector.FINANCIAL:
+        return na(rid, "no current-asset split for financials (Decision Q12)")
+    limit = cfg["ch15"]["max_price_to_ncav"]
+    thr = f"price ≤ {limit}× NCAV per share (C15-1, pp. 390–391 (informational))"
+    if _no_price(c):
+        return insufficient(rid, thr, _BAD_PRICE)
+    if c.preferred_stock is None:
+        return insufficient(rid, thr, "preferred stock not available in EDGAR (D-8, Decision Q24)")
+    per_share = ncav_per_share(c)
+    if per_share is None:
+        return insufficient(rid, thr, "current assets, total liabilities or shares missing")
+    sign = "-" if per_share < 0 else ""
+    note = f"NCAV {sign}${abs(per_share):,.2f}/share"
+    if per_share <= 0:
+        return fail(rid, None, thr, note)
+    return check_max(rid, c.price / per_share, limit, _tol(cfg), thr, note)
 
 
 @dataclass
@@ -325,11 +396,16 @@ class ScreenRow:
     info: list[CriterionResult]
     stability_index: float | None
     notes: list[str]
+    management: list[CriterionResult] = field(default_factory=list)   # MG-* (RULES 5B), one-stock check only
+    cik: int | None = None                                            # SEC CIK, for the MG-4 filing links
 
 
 def screen_company(c: CompanyData, peers: list[CompanyData], cfg: dict,
-                   as_of_year: int) -> ScreenRow:
-    """Chapter 14 (C14-1..7) and Chapter 5 (C5-2a..4b) screens; C8-1 is informational only."""
+                   as_of_year: int, aaa_yield: float | None = None) -> ScreenRow:
+    """Chapter 14 (C14-1..7, pp. 348-349) and Chapter 5 (C5-2a..4b, pp. 115, 122-123) screens.
+
+    C8-1, C14-7G, C14-P1s and C15-1 are informational only; they never change PASS (Decision Q5, Q19).
+    """
     sector = classify_sector(c.sic, cfg)
     c14 = [f(c, sector, cfg, as_of_year) for f in (
         crit_size, crit_current_ratio, crit_debt_vs_working_capital,
@@ -342,13 +418,16 @@ def screen_company(c: CompanyData, peers: list[CompanyData], cfg: dict,
     si = None if c.latest_fiscal_year is None else stability_index(
         c.eps_diluted, c.latest_fiscal_year, cfg["ch14"]["stability_years"])
     notes = ([_RAILROAD_NOTE] if is_railroad(c.sic, cfg) else []) + list(c.notes)
+    info = [info_near_tangible_book(c, cfg), info_graham_number(c, cfg),
+            info_earnings_yield_vs_bond(c, cfg, aaa_yield), info_ncav(c, sector, cfg)]
     return ScreenRow(c.ticker, c.name, sector, overall_status(c14), overall_status(c5),
-                     c14 + c5, [info_near_tangible_book(c, cfg)], si, notes)
+                     c14 + c5, info, si, notes)
 
 
-def screen_universe(companies: list[CompanyData], cfg: dict, as_of_year: int) -> list[ScreenRow]:
-    """Screen every company with the whole universe as the C5-2b peer group."""
-    return [screen_company(c, companies, cfg, as_of_year) for c in companies]
+def screen_universe(companies: list[CompanyData], cfg: dict, as_of_year: int,
+                    aaa_yield: float | None = None) -> list[ScreenRow]:
+    """Screen every company with the whole universe as the C5-2b peer group (p. 123)."""
+    return [screen_company(c, companies, cfg, as_of_year, aaa_yield) for c in companies]
 
 
 def check_diversification(n_pass: int, cfg: dict) -> CriterionResult:

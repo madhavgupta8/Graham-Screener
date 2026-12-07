@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-m",
+        "src.web"
+      ],
+      "port": 8350,
+      "url": "http://127.0.0.1:8350"
+    }
+  ]
+}

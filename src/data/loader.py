@@ -90,6 +90,26 @@ def load_companies(tickers: list[str], edgar, av, alpaca, cfg: dict) -> list[Com
     return companies
 
 
+def load_peers(tickers: list[str], edgar) -> list[CompanyData]:
+    """C5-2b peer group (p. 123; Decision Q4): SIC and revenue from EDGAR only, so checking one
+    ticker does not spend Alpha Vantage or Alpaca calls on the rest of the universe. A peer with
+    a data error is skipped (it has no revenue to rank). Peers also carry the EDGAR history
+    series for MG-1d (ROE vs. peers, RULES 5B)."""
+    peers: list[CompanyData] = []
+    for t in tickers:
+        try:
+            cik = edgar.cik_for(t)
+            if cik is None:
+                continue
+            sic, name = edgar.sic_and_name(cik)
+            fields = edgar.company_fields(cik)
+        except DataError:
+            continue
+        peers.append(CompanyData(ticker=t, name=name, sic=sic, revenue=fields.get("revenue"),
+                                 history=fields.get("history") or {}))
+    return peers
+
+
 def _shiller_src(d: dict, value_key: str, month_key: str, unavailable: str) -> str:
     """Source label for a Shiller input; says so when the series has insufficient history."""
     if not d:

@@ -14,6 +14,8 @@ class Status(StrEnum):
     FAIL = "FAIL"
     NA = "N/A"
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+    INFO = "INFO"        # MG-5a/5b (RULES 5B): an answer, not a test
+    MANUAL = "MANUAL"    # MG-2e, MG-3d, MG-4a..4c (RULES 5B): read the filings yourself
 
 
 @dataclass(frozen=True)

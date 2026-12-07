@@ -43,6 +43,27 @@ The 3-year P/E averaging span is `ch14.growth_avg_years`. Prominence (C5-2b) is 
 ### `plan` -> `plan_{date}.csv`, `dca_{date}.csv` (plus the market CSV)
 `plan`: portfolio size, market state, target stock % (`target_stock_pct`, a fraction such as 0.5), initial stock and bond dollars, per-holding dollars (stock dollars / `portfolio.target_issues`), next rebalance date. `dca`: the dollar-cost-averaging schedule (`date, amount, stock_amount, bond_amount, status, note`). While the market is HIGH a new plan is `deferred` (DCA-5); start is `dca.start_date` or the first day of next month.
 
+## Dashboard
+
+```bash
+uv run python -m src.web [--config config.yaml]
+```
+
+Or double-click a launcher in the project folder; each starts the server with `--open` and opens your browser:
+
+- `Graham Screener.app` (macOS, no Terminal window): a small window shows the address with **Open dashboard** and **Stop**. Opening it while the dashboard is already running just reopens the page. Server output goes to `outputs/web.log`. Rebuild after editing `launchers/GrahamScreener.applescript` with `osacompile -o "Graham Screener.app" launchers/GrahamScreener.applescript`.
+- `Graham Screener.command` (macOS, runs in Terminal) or `Graham Screener.bat` (Windows): close the window to stop.
+
+The launchers must stay in the project folder.
+
+Open http://127.0.0.1:8350/ (host and port in `config.yaml` under `web`). The page runs `market`, `plan` and `screen` on first load (the same code as the CLI, writing the same CSVs) and shows:
+
+- **Market:** the verdict, the Shiller P/E against the `market.cape_low` / `cape_high` bands, stock yields against the Aaa bond yield, and Graham's advice for the current state.
+- **Screen:** a rule-by-stock matrix (Chapter 14 or Chapter 5, filter by sector and result), the portfolio checks P-1 and C14-P1, and a chart of any one rule against its limit. Select a stock for every value, threshold and data note.
+- **Plan:** the stock/bond split within the A-1 range, per-holding dollars, next rebalance date and the monthly DCA calendar.
+
+The server listens on loopback only, serves only files in `web/`, and only starts a run when the request carries the page's own header, so other websites can't trigger runs or spend your API quota. Errors shown in the page never include key values.
+
 ## Data sources and limits
 
 - **SEC EDGAR** (XBRL company facts): fundamentals and EPS. History depends on what a company filed in XBRL (roughly 2009 onward); short histories give `INSUFFICIENT_DATA`, not `FAIL`. Requests are spaced by `data.edgar.max_requests_per_sec` (SEC's limit).

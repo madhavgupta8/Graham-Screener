@@ -25,7 +25,13 @@ class CompanyData:
     equity: float | None = None
     goodwill: float | None = None
     intangibles: float | None = None
+    total_liabilities: float | None = None       # D-8 NCAV: all liabilities (prior claims)
+    preferred_stock: float | None = None         # D-8 NCAV: preferred stock (prior claim)
     latest_fiscal_year: int | None = None
+    cik: int | None = None
+    history: dict[str, dict[int, float]] = field(default_factory=dict)  # MG-*: series -> fiscal year -> value
+    fy_ends: dict[int, str] = field(default_factory=dict)               # fiscal year -> period end (ISO)
+    cover_shares: dict[str, float] = field(default_factory=dict)        # MG-2a: cover-page date -> shares
     notes: list[str] = field(default_factory=list)   # data-quality notes, e.g. "EPS fallback used for 2019"
 
 

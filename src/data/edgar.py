@@ -15,10 +15,28 @@ ANNUAL_DAYS = (350, 380)
 # 52/53-week calendars: a fiscal year ending on or before this day of January (e.g. 2012-01-01)
 # belongs to the previous calendar year, so it does not collide with the next year's period.
 LATE_YEAR_END_CUTOFF = (1, 7)  # (month, day)
+# D-8 NCAV inputs. Total liabilities: Liabilities, else LiabilitiesAndStockholdersEquity minus equity.
+LIABILITIES_TAG = "Liabilities"
+LIAB_AND_EQUITY_TAG = "LiabilitiesAndStockholdersEquity"
+PREFERRED_TAGS = ["PreferredStockValue", "PreferredStockValueOutstanding"]
 EQUITY_TAGS = ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]
 # XBRL unit expected per tag kind (data-format parameter, not a book threshold)
 EPS_TAGS = {"EarningsPerShareDiluted", "IncomeLossFromContinuingOperationsPerDilutedShare"}
-SHARES_TAGS = {"EntityCommonStockSharesOutstanding"}
+SHARES_TAGS = {"EntityCommonStockSharesOutstanding", "WeightedAverageNumberOfDilutedSharesOutstanding"}
+# MG-* history series (RULES 5B): series -> XBRL tags, first tag with a value wins per fiscal year
+HISTORY_TAGS = {
+    "net_income": ["NetIncomeLoss", "ProfitLoss"],
+    "operating_income": ["OperatingIncomeLoss"],
+    "revenue": REVENUE_TAGS,
+    "cfo": ["NetCashProvidedByUsedInOperatingActivities",
+            "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
+    "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
+    "diluted_shares": ["WeightedAverageNumberOfDilutedSharesOutstanding"],
+    "goodwill_impairment": ["GoodwillImpairmentLoss"],
+    "restructuring": ["RestructuringCharges"],
+    "dividends_paid": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"],
+    "buybacks": ["PaymentsForRepurchaseOfCommonStock"],
+}
 EPS_UNIT, SHARES_UNIT, MONEY_UNIT = "USD/shares", "shares", "USD"
 
 
@@ -126,6 +144,45 @@ class EdgarClient:
         end = max(common)
         return total[end]["val"] - current[end]["val"]
 
+    def _total_liabilities(self, gaap: dict, floor: str, notes: list[str]) -> float | None:
+        """D-8, p. 391: total liabilities. `Liabilities`, else LiabilitiesAndStockholdersEquity minus
+        equity including noncontrolling interest (else minus parent equity, with a note)."""
+        v = self._instant(gaap, LIABILITIES_TAG, floor)
+        if v is not None:
+            return v
+        total = self._instant(gaap, LIAB_AND_EQUITY_TAG, floor)
+        if total is None:
+            return None
+        eq = self._instant(gaap, EQUITY_TAGS[1], floor)
+        if eq is not None:
+            notes.append("total liabilities = liabilities and equity - equity incl. noncontrolling interest (D-8)")
+            return total - eq
+        eq = self._instant(gaap, EQUITY_TAGS[0], floor)
+        if eq is None:
+            return None
+        notes.append("total liabilities = liabilities and equity - equity; includes noncontrolling interest (D-8)")
+        return total - eq
+
+    def _preferred(self, gaap: dict, floor: str, notes: list[str]) -> float | None:
+        """D-8, p. 391, Decision Q24: preferred stock from the filing history.
+
+        Current fact -> its value. Never reported -> 0 (no preferred stock issued). Last report was 0
+        -> 0. Last report above 0 but not current -> None (not available).
+        """
+        v = self._first_instant(gaap, PREFERRED_TAGS, floor)
+        if v is not None:
+            return v
+        hist = [f for t in PREFERRED_TAGS for f in self._facts(gaap, t) if f.get("form") in ("10-K", "10-Q")]
+        if not hist:
+            notes.append("preferred stock never reported: taken as 0 (D-8, Decision Q24)")
+            return 0.0
+        last = max(hist, key=lambda f: (f["end"], f["filed"]))
+        if last["val"] == 0:
+            notes.append(f"preferred stock last reported as 0 at {last['end']}: taken as 0 (D-8, Decision Q24)")
+            return 0.0
+        notes.append(f"preferred stock last reported at {last['end']} and not since: not available (D-8, Decision Q24)")
+        return None
+
     def _shares(self, dei: dict) -> float | None:
         """Sum all classes at the latest `end`, using only the latest-`filed` accession (no amendment double count)."""
         facts = self._facts(dei, "EntityCommonStockSharesOutstanding")
@@ -135,6 +192,39 @@ class EdgarClient:
         at_end = [f for f in facts if f["end"] == end]
         latest = max(at_end, key=lambda f: (f["filed"], f.get("accn", "")))
         return sum(f["val"] for f in at_end if f.get("accn") == latest.get("accn"))
+
+    def _annual_merged(self, gaap: dict, tags: list[str]) -> dict[int, float]:
+        """MG-* (RULES 5B): fiscal year -> value from the first tag in `tags` that reports that year."""
+        out: dict[int, float] = {}
+        for tag in tags:
+            for fy, v in self._annual(gaap, tag).items():
+                out.setdefault(fy, v)
+        return out
+
+    def _equity_by_year(self, gaap: dict, fy_ends: dict[int, str]) -> dict[int, float]:
+        """MG-1d (RULES 5B): year-end equity (D-5 tags) at each fiscal year's `end`, latest 10-K filing wins."""
+        out: dict[int, float] = {}
+        for tag in EQUITY_TAGS:
+            best: dict[str, dict] = {}
+            for f in self._facts(gaap, tag):
+                if f.get("form", "").startswith("10-K") and "start" not in f and (
+                        f["end"] not in best or f["filed"] > best[f["end"]]["filed"]):
+                    best[f["end"]] = f
+            for fy, end in fy_ends.items():
+                if fy not in out and end in best:
+                    out[fy] = best[end]["val"]
+        return out
+
+    def _cover_shares(self, dei: dict) -> dict[str, float]:
+        """MG-2a (RULES 5B): cover-page share count by date; all classes summed within the latest accession."""
+        by_end: dict[str, list[dict]] = {}
+        for f in self._facts(dei, "EntityCommonStockSharesOutstanding"):
+            by_end.setdefault(f["end"], []).append(f)
+        out = {}
+        for end, fs in by_end.items():
+            latest = max(fs, key=lambda f: (f["filed"], f.get("accn", "")))
+            out[end] = sum(f["val"] for f in fs if f.get("accn") == latest.get("accn"))
+        return out
 
     def _eps_ttm(self, gaap: dict, eps: dict[int, float], latest: int | None, notes: list[str]) -> float | None:
         if latest is None:
@@ -187,6 +277,10 @@ class EdgarClient:
             if equity is not None:
                 notes.append("equity includes noncontrolling interest (fallback tag, D-5)")
 
+        fy_ends = {fy: f["end"] for fy, f in eps_facts.items()}
+        history = {k: self._annual_merged(gaap, tags) for k, tags in HISTORY_TAGS.items()}
+        history["equity"] = self._equity_by_year(gaap, fy_ends)
+
         return dict(
             eps_diluted=eps, eps_cont_ops_diluted=cont, eps_ttm=self._eps_ttm(gaap, eps, latest, notes),
             revenue=revenue,
@@ -199,5 +293,8 @@ class EdgarClient:
             equity=equity,
             goodwill=self._instant(gaap, "Goodwill", floor),
             intangibles=self._instant(gaap, "IntangibleAssetsNetExcludingGoodwill", floor),
+            total_liabilities=self._total_liabilities(gaap, floor, notes),
+            preferred_stock=self._preferred(gaap, floor, notes),
             shares_outstanding=self._shares(dei), latest_fiscal_year=latest, notes=notes,
+            cik=cik, history=history, fy_ends=fy_ends, cover_shares=self._cover_shares(dei),
         )

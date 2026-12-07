@@ -5,7 +5,7 @@ import pytest
 
 from src.cli import write_dca_csv, write_market_csv, write_plan_csv, write_screen_csv
 from src.data.http import DataError
-from src.data.loader import build_clients, load_companies, load_market
+from src.data.loader import build_clients, load_companies, load_market, load_peers
 from src.data.models import MarketInputs
 from src.dca import build_schedule
 from src.market_level import MarketState, assess_market
@@ -147,3 +147,37 @@ def test_load_market_shiller_yield_none_labels_insufficient_history(cfg):
     assert m.sp500_earnings_yield is None
     assert m.sources["sp500_earnings_yield"] == "Shiller ie_data.xls, insufficient history"
     assert m.sources["sp500_dividend_yield"] == "Shiller ie_data.xls, 2026-06"
+
+
+def test_load_peers_uses_edgar_only_and_skips_errors():
+    class Edgar(FakeEdgar):
+        def company_fields(self, cik):
+            out = super().company_fields(cik)
+            return {**out, "revenue": 5e9}
+    peers = load_peers(["AAA", "ZZZ", "BBB"], Edgar(missing=["ZZZ"], broken=["BBB"]))
+    assert [p.ticker for p in peers] == ["AAA"]
+    assert peers[0].sic == 2080 and peers[0].revenue == 5e9 and peers[0].price is None
+
+
+def test_run_check_ranks_against_universe_peers(cfg, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import cli
+    uni = tmp_path / "u.txt"
+    uni.write_text("AAA\nBBB\nCCC\n")
+    cfg = {**cfg, "screen": {**cfg["screen"], "universe_file": str(uni)}}
+    monkeypatch.setattr(cli, "OUT_DIR", tmp_path)
+
+    class Edgar(FakeEdgar):
+        def company_fields(self, cik):
+            return {"revenue": 1e9, "notes": []}
+    clients = SimpleNamespace(edgar=Edgar(), av=FakeAv(), alpaca=FakeAlpaca(), fred=FakeFred())
+    row = cli.run_check(cfg, clients, " bbb ", date(2026, 11, 1))
+    assert row.ticker == "BBB"
+    assert [r.rule_id for r in row.info] == ["C8-1", "C14-7G", "C14-P1s", "C15-1"]
+    rank = next(r for r in row.results if r.rule_id == "C5-2b")
+    assert "of 3" in rank.note  # BBB + the two other universe tickers, not BBB twice
+    assert {r.rule_id for r in row.results} >= {"C14-1", "C14-7", "C5-2a", "C5-4b"}
+    assert (tmp_path / "check_BBB_2026-11-01.csv").exists()
+    with pytest.raises(ValueError):
+        cli.run_check(cfg, clients, "../etc", date(2026, 11, 1))

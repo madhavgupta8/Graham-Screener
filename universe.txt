@@ -1,49 +1,90 @@
 # One ticker per line. Lines starting with # are ignored.
 # Each new ticker costs one Alpha Vantage call on first fill (25/day on a free key).
-# Grouped so most 2-digit SIC industry groups have >= 3 members for C5-2b.
+# Grouped by 2-digit SIC industry group (SEC EDGAR), at least 4 members each, so every stock
+# has >= 3 same-industry peers for C5-2b (rank in industry) and MG-1d (return on equity vs. peers).
 
-# Beverages / food (SIC 20)
+# 20 Food and beverages
 KO
 PEP
+KDP
 GIS
+MDLZ
 
-# Chemicals, pharma, household (SIC 28)
+# 26 Paper and packaging
+KMB
+IP
+PKG
+SON
+
+# 28 Chemicals, pharma, household products
 PG
 CL
 JNJ
 ABT
-KMB
 
-# Software / tech / machinery
-MSFT
-IBM
-ADP
-CAT
-EMR
-MMM
-
-# Oil
+# 29 Petroleum refining (EDGAR files COP here too)
 XOM
 CVX
+COP
+PSX
+VLO
 
-# Retail / restaurants
-WMT
-HD
-MCD
+# 35 Industrial machinery and computers
+IBM
+CAT
+DE
+ITW
 
-# Railroads (SIC 40) -- screened as industrials, p. 362 note printed
+# 36 Electrical equipment and electronics
+EMR
+GE
+HUBB
+TXN
+
+# 38 Instruments and medical devices
+MMM
+ROK
+BDX
+SYK
+
+# 40 Railroads -- screened as industrials, p. 362 note printed
 CSX
 UNP
 NSC
+CP
 
-# Public utilities (SIC 49)
+# 49 Public utilities
 DUK
 SO
 NEE
 ED
 
-# Financials (SIC 60) -- only C14-6, C14-7, C5-4a, C5-4b apply
+# 52 Building materials and garden supply retail
+HD
+LOW
+FAST
+TSCO
+
+# 53 General merchandise stores
+WMT
+COST
+TGT
+DLTR
+
+# 58 Restaurants
+MCD
+YUM
+SBUX
+DRI
+
+# 60 Banks -- only C14-6, C14-7, C5-4a, C5-4b apply
 JPM
 BAC
 WFC
 USB
+
+# 73 Software and business services
+MSFT
+ADP
+ORCL
+ADBE

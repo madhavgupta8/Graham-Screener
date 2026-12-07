@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Graham Screener</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#market">Go to the content</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <p class="brand">Graham Screener</p>
+      <nav class="nav" aria-label="Sections">
+        <a href="#market">Market</a>
+        <a href="#screen">Stocks</a>
+        <a href="#check">One stock</a>
+        <a href="#plan">Plan</a>
+        <a href="#words">Words</a>
+      </nav>
+      <p class="asof" id="asof"></p>
+    </div>
+  </header>
+
+  <main class="page">
+    <p class="intro">This page tests your stocks against the rules of Benjamin Graham for the defensive investor. It shows three things: the level of the market, the stocks that pass, and a plan for your money.</p>
+
+    <!-- Market level: RULES 4C, M-2..M-5, M-12 -->
+    <section class="section" id="market" aria-labelledby="market-h" data-job="market">
+      <div class="section-head">
+        <h1 class="verdict" id="market-h">The page gets the market data. Please wait.</h1>
+        <button class="run" type="button" data-run="market">Update market data</button>
+      </div>
+      <p class="lede" id="market-lede"></p>
+      <div class="job-status" data-status="market" role="status"></div>
+
+      <figure class="figure figure-cape">
+        <figcaption class="fig-title">Shiller P/E: the price of the S&amp;P 500 divided by its average real earnings for 10 years</figcaption>
+        <p class="how">A high number shows that stocks are expensive. The dot shows the value today.</p>
+        <div class="chart" id="cape-chart"></div>
+      </figure>
+
+      <div class="market-lower">
+        <figure class="figure">
+          <figcaption class="fig-title">Stock yields compared with the yield of Aaa corporate bonds</figcaption>
+          <p class="how">Graham wants stocks to earn more than the safest bonds pay.</p>
+          <div class="chart" id="yield-chart"></div>
+        </figure>
+        <div class="guidance">
+          <h2 class="minor-h">What Graham tells you to do now</h2>
+          <ul class="guidance-list" id="market-guidance"></ul>
+          <details class="why">
+            <summary>Why the page shows this result</summary>
+            <ul id="market-reasons"></ul>
+            <p class="sources" id="market-sources"></p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stock selection: Ch. 14 (C14-1..7), Ch. 5 (C5-2a..4b), C8-1, P-1, C14-P1 -->
+    <section class="section" id="screen" aria-labelledby="screen-h" data-job="screen">
+      <div class="section-head">
+        <h2 class="section-h" id="screen-h">Which stocks pass the tests</h2>
+        <button class="run" type="button" data-run="screen">Update stock tests</button>
+      </div>
+      <p class="lede" id="screen-lede">Select “Update stock tests” to test each stock in your list.</p>
+      <ul class="portfolio-checks" id="portfolio-checks"></ul>
+      <div class="job-status" data-status="screen" role="status"></div>
+
+      <div class="filters" role="group" aria-label="Filter the table">
+        <fieldset class="segmented-wrap">
+          <legend class="filter-label">Set of tests</legend>
+          <div class="segmented">
+            <label><input type="radio" name="chapter" value="ch14" checked><span>Chapter 14</span></label>
+            <label><input type="radio" name="chapter" value="ch5"><span>Chapter 5</span></label>
+          </div>
+        </fieldset>
+        <label class="select">
+          <span class="filter-label">Sector</span>
+          <select id="filter-sector">
+            <option value="all">All sectors</option>
+            <option value="industrial">Industrials</option>
+            <option value="utility">Utilities</option>
+            <option value="financial">Financials</option>
+          </select>
+        </label>
+        <label class="select">
+          <span class="filter-label">Result</span>
+          <select id="filter-result">
+            <option value="all">All results</option>
+            <option value="PASS">Pass</option>
+            <option value="NEAR_MISS">Near miss</option>
+            <option value="FAIL">Fail</option>
+            <option value="INSUFFICIENT_DATA">Not enough data</option>
+          </select>
+        </label>
+      </div>
+      <p class="how" id="chapter-help"></p>
+
+      <div class="legend legend-status" id="status-legend" aria-label="Key"></div>
+
+      <div class="matrix-wrap">
+        <table class="matrix" id="matrix">
+          <caption class="visually-hidden">The result of each test for each stock. Select a stock to see its values.</caption>
+        </table>
+      </div>
+      <ul class="read-list" id="matrix-hint">
+        <li>Each row is one stock. Each column is one test.</li>
+        <li>Select a stock name to see all its values.</li>
+        <li>Select a column heading to show that test in the chart below.</li>
+      </ul>
+
+      <div class="lens">
+        <div class="lens-head">
+          <h3 class="minor-h" id="lens-title">One test for all stocks</h3>
+          <label class="select">
+            <span class="filter-label">Test</span>
+            <select id="lens-rule"></select>
+          </label>
+        </div>
+        <p class="lens-explain" id="lens-explain"></p>
+        <p class="lens-sub" id="lens-sub"></p>
+        <div class="chart" id="lens-chart"></div>
+        <p class="lens-foot" id="lens-foot"></p>
+      </div>
+    </section>
+
+    <!-- One ticker, every per-stock test: C14-1..7, C5-2a..4b, C8-1 -->
+    <section class="section" id="check" aria-labelledby="check-h" data-job="check">
+      <div class="section-head">
+        <h2 class="section-h" id="check-h">Test one stock</h2>
+      </div>
+      <p class="lede" id="check-lede">Type a ticker symbol. The page runs every Graham test on that stock: the Chapter 14 tests, the Chapter 5 tests, the information-only tests and a short management check. The stock does not need to be in your list.</p>
+      <form class="check-form" id="check-form" novalidate>
+        <label class="select">
+          <span class="filter-label">Ticker symbol</span>
+          <input class="ticker-input" id="check-ticker" name="ticker" type="text" inputmode="text"
+                 autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"
+                 placeholder="For example KO" required>
+        </label>
+        <button class="run" type="submit" data-run="check">Test this stock</button>
+      </form>
+      <div class="job-status" data-status="check" role="status"></div>
+      <div class="check-result" id="check-result"></div>
+    </section>
+
+    <!-- Allocation A-1..A-7, P-1 per holding, DCA-1..DCA-6 -->
+    <section class="section" id="plan" aria-labelledby="plan-h" data-job="plan">
+      <div class="section-head">
+        <h2 class="section-h" id="plan-h">Your plan</h2>
+        <button class="run" type="button" data-run="plan">Update plan</button>
+      </div>
+      <p class="lede" id="plan-lede"></p>
+      <div class="job-status" data-status="plan" role="status"></div>
+
+      <figure class="figure">
+        <figcaption class="fig-title">How to divide your money</figcaption>
+        <div class="legend" id="alloc-legend"></div>
+        <div class="chart" id="alloc-chart"></div>
+      </figure>
+
+      <dl class="kpis" id="plan-kpis"></dl>
+
+      <div class="dca">
+        <h3 class="minor-h">Monthly payments</h3>
+        <p class="dca-sub" id="dca-sub"></p>
+        <div class="legend" id="dca-legend"></div>
+        <div class="chart" id="dca-chart"></div>
+        <details class="why">
+          <summary>Show the next 12 payments</summary>
+          <table class="data-table" id="dca-table"></table>
+        </details>
+      </div>
+    </section>
+
+    <!-- Plain-language glossary for the terms above -->
+    <section class="section words" id="words" aria-labelledby="words-h">
+      <h2 class="section-h" id="words-h">Words on this page</h2>
+      <p class="lede">Some financial words on this page have a special meaning. This list tells you what they mean.</p>
+      <dl class="glossary">
+        <div><dt>Shiller P/E</dt><dd>The price of the S&amp;P 500 divided by its average earnings for the last 10 years. The earnings are adjusted for inflation. Some people call it CAPE.</dd></div>
+        <div><dt>P/E</dt><dd>The share price divided by the earnings for each share. A low P/E means that you pay less for each dollar of earnings.</dd></div>
+        <div><dt>Earnings yield</dt><dd>The earnings divided by the price. It is the P/E turned upside down.</dd></div>
+        <div><dt>Dividend yield</dt><dd>The dividends for one year divided by the price.</dd></div>
+        <div><dt>Aaa bonds</dt><dd>Corporate bonds with the highest credit rating from Moody’s. Graham compares stock yields with the yield of these bonds.</dd></div>
+        <div><dt>Book value</dt><dd>The equity of the company as it shows on the balance sheet. Price to book is the market value divided by the book value.</dd></div>
+        <div><dt>Tangible book value</dt><dd>Book value minus goodwill and other intangible assets.</dd></div>
+        <div><dt>Current ratio</dt><dd>Current assets divided by current liabilities. It shows if the company can pay the debts that are due soon.</dd></div>
+        <div><dt>Working capital</dt><dd>Current assets minus current liabilities.</dd></div>
+        <div><dt>Near miss</dt><dd>The stock fails a test by less than <span data-near-miss>10%</span> of the limit. Graham sometimes accepted a small miss like this.</dd></div>
+        <div><dt>Rebalance</dt><dd>Buy or sell to bring stocks and bonds back to your target split.</dd></div>
+        <div><dt>Rule codes</dt><dd>Codes like C14-6 or M-4 identify a rule in RULES.md. The page number, for example “p. 349”, refers to <cite>The Intelligent Investor</cite>.</dd></div>
+      </dl>
+    </section>
+
+    <footer class="footer">
+      <p>This is not investment advice. This tool reads market data only. It does not buy or sell stocks.</p>
+      <p>The rules come from <cite>The Intelligent Investor</cite>, fourth revised edition, with commentary by Jason Zweig. The data comes from SEC EDGAR, Alpha Vantage, Alpaca market data, FRED and Robert Shiller.</p>
+    </footer>
+  </main>
+
+  <dialog class="detail" id="detail" aria-labelledby="detail-h">
+    <div class="detail-inner">
+      <div class="detail-head">
+        <div>
+          <h2 class="detail-h" id="detail-h"></h2>
+          <p class="detail-sub" id="detail-sub"></p>
+        </div>
+        <button class="close" type="button" id="detail-close">Close</button>
+      </div>
+      <div id="detail-body"></div>
+    </div>
+  </dialog>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+</body>
+</html>
